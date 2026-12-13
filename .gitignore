@@ -1,0 +1,24 @@
+# Rust derleme çıktıları
+/target/
+**/*.rs.bk
+*.pdb
+
+# Ortam değişkenleri (veritabanı şifresi / DATABASE_URL)
+.env
+.env.*
+!.env.example
+
+# IDE / Editör dosyaları
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+
+# İşletim sistemi dosyaları
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Log ve geçici dosyalar
+*.log
