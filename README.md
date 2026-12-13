@@ -1,2 +1,2 @@
-# Yaz-l-m-in-as-
+# Yazilim-Insasi
 Yazılım inşası dersi proje reposu
