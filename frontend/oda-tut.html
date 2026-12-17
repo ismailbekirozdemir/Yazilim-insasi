@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Oda Tutma — Otel Yönetim Paneli</title>
+    <link rel="stylesheet" href="/css/root.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/modal.css">
+    <link rel="stylesheet" href="/css/oda-tut.css">
+</head>
+<body>
+    <div class="booking-page">
+        <header class="booking-header">
+            <div>
+                <h1>Oda Tutma</h1>
+                <p class="text-muted">Seçilen tarihler arasındaki müsait odalar</p>
+            </div>
+            <div class="row gap-sm">
+                <a href="/" class="btn" style="text-decoration:none;">← Yönetim Paneline Dön</a>
+            </div>
+        </header>
+
+        <section class="card">
+            <form id="booking-filter-form" class="booking-filter-grid">
+                <div class="form-group">
+                    <div class="row-between">
+                        <label for="book-musteri">Müşteri</label>
+                        <button type="button" id="quick-customer-btn" class="btn btn-sm">+ Hızlı Müşteri</button>
+                    </div>
+                    <select id="book-musteri" class="input" required></select>
+                </div>
+
+                <div class="form-group">
+                    <label for="book-giris">Giriş Tarihi</label>
+                    <input id="book-giris" type="date" class="input" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="book-cikis">Çıkış Tarihi</label>
+                    <input id="book-cikis" type="date" class="input" required>
+                </div>
+
+                <button type="submit" class="btn btn-primary">Müsait Odaları Listele</button>
+            </form>
+        </section>
+
+        <section id="available-rooms" class="room-cards-grid"></section>
+    </div>
+
+    <div id="toast-root" class="toast-root"></div>
+    <script type="module" src="/js/oda_tut.js"></script>
+</body>
+</html>

@@ -1,0 +1,254 @@
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 9px 16px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+    background-color: var(--surface-hover);
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-primary {
+    background-color: var(--ink);
+    color: var(--bg);
+}
+
+.btn-primary:hover:not(:disabled) {
+    background-color: #27272a;
+}
+
+.btn-sm {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.btn-full {
+    width: 100%;
+}
+
+.nav-btn {
+    width: 100%;
+    text-align: left;
+    padding: 10px 14px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.nav-btn:hover {
+    background-color: var(--surface-hover);
+}
+
+.nav-btn.active {
+    background-color: var(--ink);
+    color: var(--bg);
+}
+
+.input,
+select.input,
+textarea.input {
+    width: 100%;
+    padding: 9px 13px;
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--ink);
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    outline: none;
+}
+
+.input:focus {
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.15);
+}
+
+.input-sm {
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-group label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.card {
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+}
+
+.card-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 12px;
+}
+
+.stat-card {
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.stat-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.stat-value {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.admin-badge {
+    padding: 10px 12px;
+    border: var(--border);
+    border-radius: var(--radius);
+    background-color: var(--surface);
+}
+
+.admin-name {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.admin-sub {
+    font-size: 12px;
+}
+
+.chip-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.chip {
+    padding: 7px 14px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    background-color: var(--surface);
+    border: var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+}
+
+.chip:hover {
+    background-color: var(--surface-hover);
+}
+
+.chip.active {
+    background-color: var(--ink);
+    color: var(--bg);
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border: var(--border);
+    border-radius: var(--radius);
+    background-color: var(--surface);
+    color: var(--ink);
+    white-space: nowrap;
+}
+
+.badge-dark {
+    background-color: var(--ink);
+    color: var(--bg);
+}
+
+.table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: var(--border);
+    border-radius: var(--radius);
+    background-color: var(--surface);
+}
+
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 13px;
+}
+
+.data-table th,
+.data-table td {
+    padding: 12px 14px;
+    border-bottom: var(--border);
+    vertical-align: middle;
+}
+
+.data-table thead th {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background-color: var(--surface-hover);
+}
+
+.data-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.data-table tbody tr:hover {
+    background-color: #fafafa;
+}
+
+.error-box {
+    padding: 10px 14px;
+    border: var(--border);
+    border-radius: var(--radius);
+    background-color: var(--surface-hover);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.empty-state {
+    padding: 28px;
+    text-align: center;
+    color: var(--ink-muted);
+    font-size: 13px;
+}

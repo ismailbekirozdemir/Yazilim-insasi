@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Otel Yönetim Paneli — Admin</title>
+    <link rel="stylesheet" href="/css/root.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <link rel="stylesheet" href="/css/layout.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/login.css">
+    <link rel="stylesheet" href="/css/modal.css">
+</head>
+<body>
+    <!-- Admin Giriş Ekranı -->
+    <main id="login-view" class="login-screen">
+        <section class="login-card">
+            <div class="login-header">
+                <h1>Otel Yönetim Paneli</h1>
+                <p class="text-muted">Yönetici (Admin) Girişi</p>
+            </div>
+            <form id="login-form" class="login-form">
+                <div class="form-group">
+                    <label for="login-username">Kullanıcı Adı</label>
+                    <input
+                        id="login-username"
+                        name="kullanici_adi"
+                        type="text"
+                        class="input"
+                        placeholder="admin"
+                        autocomplete="username"
+                        required
+                    >
+                </div>
+                <div class="form-group">
+                    <label for="login-password">Şifre</label>
+                    <input
+                        id="login-password"
+                        name="sifre"
+                        type="password"
+                        class="input"
+                        placeholder="••••••••"
+                        autocomplete="current-password"
+                        required
+                    >
+                </div>
+                <div id="login-error" class="error-box hidden"></div>
+                <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full">
+                    Giriş Yap
+                </button>
+            </form>
+        </section>
+    </main>
+
+    <!-- Admin Paneli -->
+    <div id="app-view" class="app-shell hidden">
+        <aside class="sidebar">
+            <div class="sidebar-brand">
+                <span class="brand-title">Otel Admin</span>
+                <span class="brand-sub">Yönetim Sistemi</span>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Ana Menü">
+                <button type="button" class="nav-btn active" data-section="dashboard">
+                    Özet
+                </button>
+                <button type="button" class="nav-btn" data-section="odalar">
+                    Odalar
+                </button>
+                <button type="button" class="nav-btn" data-section="musteriler">
+                    Müşteriler
+                </button>
+                <button type="button" class="nav-btn" data-section="rezervasyonlar">
+                    Rezervasyonlar
+                </button>
+                <button type="button" class="nav-btn" data-section="odemeler">
+                    Ödemeler
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="admin-badge">
+                    <div id="admin-display-name" class="admin-name">Admin</div>
+                    <div id="admin-username" class="admin-sub text-muted">@admin</div>
+                </div>
+                <button type="button" id="logout-btn" class="btn btn-full">
+                    Çıkış Yap
+                </button>
+            </div>
+        </aside>
+
+        <div class="main-area">
+            <header class="topbar">
+                <h2 id="page-title">Özet</h2>
+                <div class="row gap-sm">
+                    <a href="/oda-tut.html" class="btn btn-primary" style="text-decoration:none;">
+                        Oda Tut
+                    </a>
+                    <button type="button" id="refresh-btn" class="btn">
+                        Yenile
+                    </button>
+                </div>
+            </header>
+
+            <main id="page-content" class="page-content"></main>
+        </div>
+    </div>
+
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root"></div>
+
+    <script type="module" src="/js/app.js"></script>
+</body>
+</html>
