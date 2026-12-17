@@ -19,15 +19,54 @@ impl Db {
         Ok(())
     }
 
-   /*  pub async fn oda_musait_mi(
-        pool:&MySqlPool,
-        oda_id:&i32,
-        yeni_giris:&NaiveDate,
-        yeni_cikis:&NaiveDate,
-        haric_tutulacak_rez_id: &Option<i32>
+    pub async fn oda_musait_mi(
+        pool: &MySqlPool,
+        oda_id: &i32,
+        yeni_giris: &NaiveDate,
+        yeni_cikis: &NaiveDate,
+        haric_tutulacak_rez_id: &Option<i32>,
     ) -> Result<bool, sqlx::Error> {
+        let cakisan_sayisi: i64 = match haric_tutulacak_rez_id {
+            Some(haric_id) => {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT COUNT(*)
+                    FROM rezervasyon
+                    WHERE oda_id = ?
+                      AND rezervasyon_id != ?
+                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                      AND giris_tarihi < ?
+                      AND cikis_tarihi > ?
+                    "#,
+                )
+                .bind(oda_id)
+                .bind(haric_id)
+                .bind(yeni_cikis)
+                .bind(yeni_giris)
+                .fetch_one(pool)
+                .await?
+            }
+            None => {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT COUNT(*)
+                    FROM rezervasyon
+                    WHERE oda_id = ?
+                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                      AND giris_tarihi < ?
+                      AND cikis_tarihi > ?
+                    "#,
+                )
+                .bind(oda_id)
+                .bind(yeni_cikis)
+                .bind(yeni_giris)
+                .fetch_one(pool)
+                .await?
+            }
+        };
 
-    } */
+        Ok(cakisan_sayisi == 0)
+    }
 
     pub async fn oda_durum_duzenle(pool:&MySqlPool, durum:&str, telefon:&str) -> Result<bool, sqlx::Error> {
         let sql = r#"
@@ -93,7 +132,21 @@ impl Db {
             .execute(pool)
             .await?;
 
-        Ok(kayit.rows_affected > 0)
+        Ok(kayit.rows_affected() > 0)
+    }
+
+    pub async fn oda_durum_duzenle_id_ile(
+        pool: &MySqlPool,
+        oda_id: i32,
+        durum: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let sonuc = sqlx::query("UPDATE odalar SET oda_durum = ? WHERE oda_id = ?")
+            .bind(durum)
+            .bind(oda_id)
+            .execute(pool)
+            .await?;
+
+        Ok(sonuc.rows_affected() > 0)
     }
 
     pub async fn tum_odalari_getir(pool:&MySqlPool) -> Result<Vec<OdaBilgisi>, sqlx::Error>{
@@ -103,6 +156,35 @@ impl Db {
         "#;
 
         let sonuc = sqlx::query_as::<_, OdaBilgisi>(sql)
+            .fetch_all(pool)
+            .await?;
+
+        Ok(sonuc)
+    }
+
+    pub async fn musait_odalari_getir(
+        pool: &MySqlPool,
+        giris: &NaiveDate,
+        cikis: &NaiveDate,
+    ) -> Result<Vec<OdaBilgisi>, sqlx::Error> {
+        let sql = r#"
+            SELECT o.oda_id, o.oda_no, o.oda_kapasite, COALESCE(o.oda_durum, 'Müsait') AS oda_durum
+            FROM odalar o
+            WHERE COALESCE(o.oda_durum, 'Müsait') != 'Bakımda'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM rezervasyon r
+                  WHERE r.oda_id = o.oda_id
+                    AND r.durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                    AND r.giris_tarihi < ?
+                    AND r.cikis_tarihi > ?
+              )
+            ORDER BY o.oda_no ASC
+        "#;
+
+        let sonuc = sqlx::query_as::<_, OdaBilgisi>(sql)
+            .bind(cikis)
+            .bind(giris)
             .fetch_all(pool)
             .await?;
 

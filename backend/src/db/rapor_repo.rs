@@ -1,4 +1,5 @@
 use crate::db::Db;
+use crate::models::OdaDurumOzeti;
 use sqlx::mysql::MySqlPool;
 
 impl Db {
@@ -75,5 +76,30 @@ impl Db {
         .await?;
 
         Ok(sonuc)
+    }
+
+    pub async fn oda_durum_ozeti(pool: &MySqlPool) -> Result<OdaDurumOzeti, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            r#"
+            SELECT COALESCE(oda_durum, 'Müsait') AS durum, COUNT(*) AS sayi
+            FROM odalar
+            GROUP BY COALESCE(oda_durum, 'Müsait')
+            "#,
+        )
+        .fetch_all(pool)
+        .await?;
+
+        let mut ozet = OdaDurumOzeti::default();
+        for (durum, sayi) in rows {
+            ozet.toplam += sayi;
+            match durum.as_str() {
+                "Müsait" | "Musait" => ozet.musait += sayi,
+                "Dolu" => ozet.dolu += sayi,
+                "Temizlenecek" => ozet.temizlenecek += sayi,
+                _ => ozet.bakimda += sayi,
+            }
+        }
+
+        Ok(ozet)
     }
 }

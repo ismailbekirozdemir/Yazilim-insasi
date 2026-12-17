@@ -1,0 +1,17 @@
+[package]
+name = "yazilim-insasi"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+bcrypt = "0.17"
+chrono = { version = "0.4.46", features = ["serde"] }
+dotenvy = "0.15.7"
+rust_decimal = { version = "1.43.0", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "rust_decimal"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs"] }
+uuid = { version = "1", features = ["v4"] }

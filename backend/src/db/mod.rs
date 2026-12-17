@@ -1,3 +1,4 @@
+pub mod admin_repo;
 pub mod musteri_repo;
 pub mod oda_repo;
 pub mod rapor_repo;
@@ -13,7 +14,7 @@ pub struct Db{
 impl Db{
     pub async fn new() -> Result<Self, sqlx::Error> {
         let database_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "mysql://root:sifre@localhost:3306/otel".to_string());
+            .unwrap_or_else(|_| "mysql://root:@127.0.0.1:3306/otel".to_string());
 
         let pool = MySqlPoolOptions::new()
             .max_connections(10)
@@ -87,6 +88,15 @@ impl Db{
                 odeme_yontemi VARCHAR(15) DEFAULT 'Nakit',
                 FOREIGN KEY (rezervasyon_id) 
                     REFERENCES rezervasyon (rezervasyon_id) ON DELETE RESTRICT
+            )ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            "#,
+            r#"
+            CREATE TABLE IF NOT EXISTS adminler(
+                admin_id INT AUTO_INCREMENT PRIMARY KEY,
+                kullanici_adi VARCHAR(50) NOT NULL UNIQUE,
+                sifre_hash VARCHAR(255) NOT NULL,
+                ad_soyad VARCHAR(100),
+                olusturma_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP
             )ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             "#
         ];
