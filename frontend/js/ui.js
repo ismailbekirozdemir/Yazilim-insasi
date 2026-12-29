@@ -23,6 +23,14 @@ export function formatDate(value) {
     return String(value).slice(0, 10);
 }
 
+export function maskTc(tc) {
+    if (tc === null || tc === undefined) return '-';
+    const cleaned = String(tc).trim();
+    if (!cleaned) return '-';
+    if (cleaned.length <= 3) return cleaned;
+    return cleaned.slice(0, 3) + '*'.repeat(cleaned.length - 3);
+}
+
 export function statusBadge(status) {
     const s = status || 'Bilinmiyor';
     const isDark = s === 'Aktif' || s === 'Dolu';
