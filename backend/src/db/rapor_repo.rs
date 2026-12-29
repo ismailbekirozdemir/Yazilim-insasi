@@ -1,5 +1,5 @@
 use crate::db::Db;
-use crate::models::OdaDurumOzeti;
+use crate::models::{OdaDurum, OdaDurumOzeti};
 use sqlx::mysql::MySqlPool;
 
 impl Db {
@@ -92,11 +92,11 @@ impl Db {
         let mut ozet = OdaDurumOzeti::default();
         for (durum, sayi) in rows {
             ozet.toplam += sayi;
-            match durum.as_str() {
-                "Müsait" | "Musait" => ozet.musait += sayi,
-                "Dolu" => ozet.dolu += sayi,
-                "Temizlenecek" => ozet.temizlenecek += sayi,
-                _ => ozet.bakimda += sayi,
+            match OdaDurum::parse(&durum).unwrap_or(OdaDurum::Bakimda) {
+                OdaDurum::Musait => ozet.musait += sayi,
+                OdaDurum::Dolu => ozet.dolu += sayi,
+                OdaDurum::Temizlenecek => ozet.temizlenecek += sayi,
+                OdaDurum::Bakimda => ozet.bakimda += sayi,
             }
         }
 

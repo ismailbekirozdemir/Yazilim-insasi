@@ -1,6 +1,8 @@
 use crate::db::Db;
 use crate::error::AppError;
-use crate::models::{OdaBilgisi, OdaDurumRequest, OdaEkleRequest, OdaMusaitlikQuery, Odalar};
+use crate::models::{
+    OdaBilgisi, OdaDurum, OdaDurumRequest, OdaEkleRequest, OdaMusaitlikQuery, Odalar,
+};
 use crate::state::AppState;
 use axum::{
     Json,
@@ -42,15 +44,9 @@ pub async fn durum_guncelle(
     Path(id): Path<i32>,
     Json(req): Json<OdaDurumRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let durum = req.oda_durum.trim();
-    if !matches!(durum, "Müsait" | "Dolu" | "Temizlenecek" | "Bakımda") {
-        return Err(AppError::BadRequest(
-            "Geçersiz oda durumu. Geçerli değerler: Müsait, Dolu, Temizlenecek, Bakımda"
-                .to_string(),
-        ));
-    }
+    let durum = OdaDurum::parse(&req.oda_durum)?;
 
-    let guncellendi = Db::oda_durum_duzenle_id_ile(&state.pool, id, durum).await?;
+    let guncellendi = Db::oda_durum_duzenle_id_ile(&state.pool, id, durum.as_str()).await?;
     if !guncellendi {
         return Err(AppError::NotFound("Oda bulunamadı.".to_string()));
     }
