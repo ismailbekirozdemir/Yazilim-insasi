@@ -85,7 +85,7 @@ impl Db{
                 fatura_adresi VARCHAR(70),
                 toplam_tutar DECIMAL(10, 2),
                 fatura_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP,
-                odeme_yontemi VARCHAR(15) DEFAULT 'Nakit',
+                odeme_yontemi VARCHAR(20) DEFAULT 'Nakit',
                 FOREIGN KEY (rezervasyon_id) 
                     REFERENCES rezervasyon (rezervasyon_id) ON DELETE RESTRICT
             )ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -104,6 +104,10 @@ impl Db{
         for sql in tablolar {
             sqlx::query(sql).execute(&self.pool).await?;
         }
+
+        sqlx::query("ALTER TABLE fatura MODIFY COLUMN odeme_yontemi VARCHAR(20) DEFAULT 'Nakit'")
+            .execute(&self.pool)
+            .await?;
 
         Ok(())
     }
