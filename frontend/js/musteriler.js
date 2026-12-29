@@ -1,5 +1,5 @@
 import { apiFetch } from './api.js';
-import { closeModal, escapeHtml, formatDate, openModal, showToast } from './ui.js';
+import { closeModal, escapeHtml, formatDate, maskTc, openModal, showToast } from './ui.js';
 
 let searchTerm = '';
 
@@ -51,7 +51,7 @@ export async function renderMusteriler(container) {
                             <tr>
                                 <td>#${m.musteri_id}</td>
                                 <td><strong>${escapeHtml(m.ad)} ${escapeHtml(m.soyad)}</strong></td>
-                                <td>${escapeHtml(m.tc_kimlik)}</td>
+                                <td title="${escapeHtml(m.tc_kimlik)}">${escapeHtml(maskTc(m.tc_kimlik))}</td>
                                 <td>${escapeHtml(m.telefon)}</td>
                                 <td>${formatDate(m.dogum_tarihi)}</td>
                                 <td>${escapeHtml(m.e_mail || '-')}</td>
