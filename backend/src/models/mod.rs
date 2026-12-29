@@ -8,10 +8,11 @@ pub mod rezervasyon;
 
 pub use admin::{Admin, AdminInfo, LoginRequest};
 pub use durum::{OdaDurum, OdemeYontemi, RezervasyonDurum};
-pub use fatura::{Fatura, FaturaDetay, FaturaKesRequest};
+pub use fatura::{Fatura, FaturaDetay, FaturaKesRequest, HazirFatura};
 pub use musteri::{Musteri, MusteriEkleRequest};
 pub use oda::{OdaBilgisi, OdaDurumRequest, OdaEkleRequest, OdaMusaitlikQuery, Odalar};
 pub use rapor::{DashboardRapor, OdaDurumOzeti};
 pub use rezervasyon::{
-    BorcBilgisi, MisafirEkleRequest, Rezervasyon, RezervasyonDetay, RezervasyonEkleRequest,
+    BorcBilgisi, CikisFaturaRequest, MisafirEkleRequest, Rezervasyon, RezervasyonDetay,
+    RezervasyonEkleRequest, RezervasyonMisafirOzeti,
 };

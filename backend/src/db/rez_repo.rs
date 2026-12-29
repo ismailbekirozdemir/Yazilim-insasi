@@ -1,8 +1,17 @@
 use crate::db::Db;
+use crate::error::AppError;
 use crate::models::{
-    BorcBilgisi, Fatura, FaturaDetay, Rezervasyon, RezervasyonDetay, RezervasyonEkleRequest,
+    BorcBilgisi, CikisFaturaRequest, Fatura, FaturaDetay, FaturaKesRequest, HazirFatura, Musteri,
+    OdaDurum, Rezervasyon, RezervasyonDetay, RezervasyonDurum, RezervasyonEkleRequest,
+    RezervasyonMisafirOzeti,
+    rezervasyon::{
+        araliklar_cakisi_mi, dogrula_tarih_araligi, kapasite_yeterli_mi, toplam_ucret_hesapla,
+    },
 };
+use chrono::{Local, NaiveDate};
+use rust_decimal::Decimal;
 use sqlx::mysql::MySqlPool;
+use std::collections::HashSet;
 
 impl Db {
     pub async fn rezervasyon_ekle(pool:&MySqlPool, r:&Rezervasyon) -> Result<(), sqlx::Error> {
@@ -207,39 +216,56 @@ impl Db {
         Ok(true)
     }
 
-    pub async fn gecikmis_cikislari_kapat(pool:&MySqlPool) -> Result<u64, sqlx::Error> {
+    pub async fn gecikmis_cikislari_kapat(pool: &MySqlPool) -> Result<u64, sqlx::Error> {
         let mut tx = pool.begin().await?;
 
-        let rez_sonuc = sqlx::query(
+        let gecikmisler: Vec<(i32, i32)> = sqlx::query_as(
             r#"
-            UPDATE rezervasyon 
-            SET durum = 'Tamamlandı'
+            SELECT rezervasyon_id, oda_id
+            FROM rezervasyon
             WHERE durum = 'Aktif' AND cikis_tarihi < CURDATE()
+            FOR UPDATE
             "#,
         )
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
 
-        if rez_sonuc.rows_affected() > 0 {
+        let kapatilan = gecikmisler.len() as u64;
+
+        for (rez_id, oda_id) in gecikmisler {
+            sqlx::query("UPDATE rezervasyon SET durum = ? WHERE rezervasyon_id = ?")
+                .bind(RezervasyonDurum::Tamamlandi.as_str())
+                .bind(rez_id)
+                .execute(&mut *tx)
+                .await?;
+
+            sqlx::query("SELECT oda_id FROM odalar WHERE oda_id = ? FOR UPDATE")
+                .bind(oda_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+
             sqlx::query(
                 r#"
-                UPDATE odalar 
-                SET oda_durum = 'Temizlenecek'
-                WHERE oda_durum = 'Dolu'
-                 AND oda_id IN (
-                    SELECT oda_id
-                    FROM rezervasyon
-                    WHERE durum = 'Tamamlandı' AND cikis_tarihi < CURDATE()
-                )
-                "#
+                UPDATE odalar
+                SET oda_durum = ?
+                WHERE oda_id = ?
+                  AND oda_durum = 'Dolu'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM rezervasyon
+                      WHERE oda_id = ? AND durum = 'Aktif'
+                  )
+                "#,
             )
+            .bind(OdaDurum::Temizlenecek.as_str())
+            .bind(oda_id)
+            .bind(oda_id)
             .execute(&mut *tx)
             .await?;
         }
 
         tx.commit().await?;
-
-        Ok(rez_sonuc.rows_affected())
+        Ok(kapatilan)
     }
 
     pub async fn rez_iptal(pool: &MySqlPool, telefon: &str) -> Result<bool, sqlx::Error> {
@@ -410,40 +436,187 @@ impl Db {
     pub async fn rezervasyon_olustur_tam(
         pool: &MySqlPool,
         req: &RezervasyonEkleRequest,
-    ) -> Result<i32, sqlx::Error> {
+    ) -> Result<i32, AppError> {
+        let bugun = Local::now().date_naive();
+        dogrula_tarih_araligi(req.giris_tarihi, req.cikis_tarihi, bugun, false)?;
+
+        let toplam_ucret = match (req.gecelik_ucret, req.toplam_ucret) {
+            (Some(gecelik), _) => {
+                toplam_ucret_hesapla(gecelik, req.giris_tarihi, req.cikis_tarihi)?
+            }
+            (None, Some(toplam)) => {
+                if toplam <= Decimal::ZERO {
+                    return Err(AppError::BadRequest(
+                        "Toplam ücret 0'dan büyük olmalıdır.".to_string(),
+                    ));
+                }
+                toplam
+            }
+            (None, None) => {
+                return Err(AppError::BadRequest(
+                    "Gecelik ücret veya toplam ücret belirtilmelidir.".to_string(),
+                ));
+            }
+        };
+
+        let mut ek_misafirler = Vec::new();
+        let mut gorulen_misafirler = HashSet::new();
+        if let Some(misafirler) = &req.ek_misafir_idler {
+            for &misafir_id in misafirler {
+                if misafir_id == req.musteri_id {
+                    return Err(AppError::BadRequest(
+                        "Rezervasyon sahibi kendi rezervasyonuna ek misafir olarak eklenemez."
+                            .to_string(),
+                    ));
+                }
+                if !gorulen_misafirler.insert(misafir_id) {
+                    return Err(AppError::Conflict(
+                        "Aynı ek misafir bir rezervasyona birden fazla kez eklenemez.".to_string(),
+                    ));
+                }
+                ek_misafirler.push(misafir_id);
+            }
+        }
+
         let mut tx = pool.begin().await?;
+
+        let oda = sqlx::query_as::<_, (i32, String)>(
+            r#"
+            SELECT oda_kapasite, COALESCE(oda_durum, 'Müsait')
+            FROM odalar
+            WHERE oda_id = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(req.oda_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((oda_kapasite, oda_durum_str)) = oda else {
+            return Err(AppError::NotFound("Seçilen oda bulunamadı.".to_string()));
+        };
+
+        if OdaDurum::parse(&oda_durum_str)? == OdaDurum::Bakimda {
+            return Err(AppError::Conflict(
+                "Bakımdaki odaya rezervasyon oluşturulamaz.".to_string(),
+            ));
+        }
+
+        if !kapasite_yeterli_mi(oda_kapasite, 0, ek_misafirler.len()) {
+            return Err(AppError::Conflict(
+                "Oda kapasitesi dolu, bu sayıda misafir eklenemez.".to_string(),
+            ));
+        }
+
+        let musteri = sqlx::query_as::<_, (String, String)>(
+            r#"
+            SELECT CONCAT(ad, ' ', soyad), tc_kimlik
+            FROM musteri
+            WHERE musteri_id = ?
+            "#,
+        )
+        .bind(req.musteri_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((musteri_ad_soyad, musteri_tc)) = musteri else {
+            return Err(AppError::NotFound(
+                "Seçilen müşteri bulunamadı.".to_string(),
+            ));
+        };
+
+        let aktif_tarihler: Vec<(NaiveDate, NaiveDate)> = sqlx::query_as(
+            r#"
+            SELECT giris_tarihi, cikis_tarihi
+            FROM rezervasyon
+            WHERE oda_id = ?
+              AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı', 'Tamamlandi')
+              AND giris_tarihi < ?
+              AND cikis_tarihi > ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(req.oda_id)
+        .bind(req.cikis_tarihi)
+        .bind(req.giris_tarihi)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let cakisma_var = aktif_tarihler
+            .iter()
+            .any(|&(g, c)| araliklar_cakisi_mi(g, c, req.giris_tarihi, req.cikis_tarihi));
+        if cakisma_var {
+            return Err(AppError::Conflict(
+                "Seçilen oda belirtilen tarih aralığında müsait değil.".to_string(),
+            ));
+        }
+
+        let fatura_kes = req.fatura_kes.unwrap_or(false);
+        let hazir_fatura = if fatura_kes {
+            Some(HazirFatura::varsayilanlarla_doldur(
+                req.fatura_basligi.as_deref(),
+                req.vergi_no.as_deref(),
+                req.fatura_adresi.as_deref(),
+                req.odeme_yontemi.as_deref(),
+                &musteri_ad_soyad,
+                &musteri_tc,
+            )?)
+        } else {
+            None
+        };
+
+        let odendi_mi = fatura_kes || req.odendi_mi.unwrap_or(false);
 
         let res = sqlx::query(
             r#"
             INSERT INTO rezervasyon(
-                musteri_id, oda_id, giris_tarihi, cikis_tarihi, toplam_ucret, odendi_mi
+                musteri_id, oda_id, giris_tarihi, cikis_tarihi, toplam_ucret, odendi_mi, durum
             )
-            VALUES(?, ?, ?, ?, ?, ?)
+            VALUES(?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(req.musteri_id)
         .bind(req.oda_id)
         .bind(req.giris_tarihi)
         .bind(req.cikis_tarihi)
-        .bind(req.toplam_ucret)
-        .bind(req.odendi_mi.unwrap_or(false))
+        .bind(toplam_ucret)
+        .bind(odendi_mi)
+        .bind(RezervasyonDurum::Onaylandi.as_str())
         .execute(&mut *tx)
         .await?;
 
         let rez_id = res.last_insert_id() as i32;
 
-        if let Some(misafirler) = &req.ek_misafir_idler {
-            for misafir_id in misafirler {
-                if *misafir_id != req.musteri_id {
-                    sqlx::query(
-                        "INSERT IGNORE INTO rezervasyon_misafir(rezervasyon_id, musteri_id) VALUES(?, ?)",
-                    )
-                    .bind(rez_id)
-                    .bind(misafir_id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-            }
+        for misafir_id in ek_misafirler {
+            sqlx::query("INSERT INTO rezervasyon_misafir(rezervasyon_id, musteri_id) VALUES(?, ?)")
+                .bind(rez_id)
+                .bind(misafir_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        if let Some(fatura) = hazir_fatura {
+            sqlx::query(
+                r#"
+                INSERT INTO fatura(
+                    rezervasyon_id,
+                    fatura_basligi,
+                    vergi_no,
+                    fatura_adresi,
+                    toplam_tutar,
+                    odeme_yontemi
+                )
+                VALUES(?, ?, ?, ?, ?, ?)
+                "#,
+            )
+            .bind(rez_id)
+            .bind(&fatura.fatura_basligi)
+            .bind(&fatura.vergi_no)
+            .bind(&fatura.fatura_adresi)
+            .bind(toplam_ucret)
+            .bind(fatura.odeme_yontemi.as_str())
+            .execute(&mut *tx)
+            .await?;
         }
 
         tx.commit().await?;
@@ -453,83 +626,187 @@ impl Db {
     pub async fn rezervasyon_giris_yapti_id_ile(
         pool: &MySqlPool,
         rez_id: i32,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<(), AppError> {
         let mut tx = pool.begin().await?;
 
-        let oda_id: Option<i32> = sqlx::query_scalar(
-            "SELECT oda_id FROM rezervasyon WHERE rezervasyon_id = ? AND durum = 'Onaylandi' LIMIT 1",
+        let kayit = sqlx::query_as::<_, (i32, String)>(
+            r#"
+            SELECT oda_id, COALESCE(durum, 'Onaylandi')
+            FROM rezervasyon
+            WHERE rezervasyon_id = ?
+            FOR UPDATE
+            "#,
         )
         .bind(rez_id)
         .fetch_optional(&mut *tx)
         .await?;
 
-        let Some(oda_id) = oda_id else {
-            return Ok(false);
+        let Some((oda_id, durum_str)) = kayit else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
         };
 
-        sqlx::query("UPDATE rezervasyon SET durum = 'Aktif' WHERE rezervasyon_id = ?")
+        let durum = RezervasyonDurum::parse(&durum_str)?;
+        if !durum.gecis_yapabilir_mi(RezervasyonDurum::Aktif) {
+            return Err(AppError::BadRequest(
+                "Giriş işlemi yapılamadı (rezervasyon 'Onaylandi' durumda olmalı).".to_string(),
+            ));
+        }
+
+        sqlx::query("SELECT oda_id FROM odalar WHERE oda_id = ? FOR UPDATE")
+            .bind(oda_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+        sqlx::query("UPDATE rezervasyon SET durum = ? WHERE rezervasyon_id = ?")
+            .bind(RezervasyonDurum::Aktif.as_str())
             .bind(rez_id)
             .execute(&mut *tx)
             .await?;
 
-        sqlx::query("UPDATE odalar SET oda_durum = 'Dolu' WHERE oda_id = ?")
+        sqlx::query("UPDATE odalar SET oda_durum = ? WHERE oda_id = ?")
+            .bind(OdaDurum::Dolu.as_str())
             .bind(oda_id)
             .execute(&mut *tx)
             .await?;
 
         tx.commit().await?;
-        Ok(true)
+        Ok(())
     }
 
     pub async fn rezervasyon_cikis_yapti_id_ile(
         pool: &MySqlPool,
         rez_id: i32,
-    ) -> Result<bool, sqlx::Error> {
+        fatura_req: &CikisFaturaRequest,
+    ) -> Result<(), AppError> {
         let mut tx = pool.begin().await?;
 
-        let oda_id: Option<i32> = sqlx::query_scalar(
-            "SELECT oda_id FROM rezervasyon WHERE rezervasyon_id = ? AND durum = 'Aktif' LIMIT 1",
+        let kayit = sqlx::query_as::<_, (i32, String, Option<Decimal>, String, String)>(
+            r#"
+            SELECT
+                r.oda_id,
+                COALESCE(r.durum, 'Onaylandi'),
+                r.toplam_ucret,
+                CONCAT(m.ad, ' ', m.soyad),
+                m.tc_kimlik
+            FROM rezervasyon r
+            JOIN musteri m ON r.musteri_id = m.musteri_id
+            WHERE r.rezervasyon_id = ?
+            FOR UPDATE
+            "#,
         )
         .bind(rez_id)
         .fetch_optional(&mut *tx)
         .await?;
 
-        let Some(oda_id) = oda_id else {
-            return Ok(false);
+        let Some((oda_id, durum_str, toplam_ucret, musteri_ad_soyad, musteri_tc)) = kayit else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
         };
 
-        sqlx::query("UPDATE rezervasyon SET durum = 'Tamamlandı' WHERE rezervasyon_id = ?")
+        let durum = RezervasyonDurum::parse(&durum_str)?;
+        if !durum.gecis_yapabilir_mi(RezervasyonDurum::Tamamlandi) {
+            return Err(AppError::BadRequest(
+                "Çıkış işlemi yapılamadı (rezervasyon 'Aktif' durumda olmalı).".to_string(),
+            ));
+        }
+
+        sqlx::query("SELECT oda_id FROM odalar WHERE oda_id = ? FOR UPDATE")
+            .bind(oda_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+        let mevcut_fatura: Option<i32> = sqlx::query_scalar(
+            "SELECT fatura_id FROM fatura WHERE rezervasyon_id = ? FOR UPDATE",
+        )
+        .bind(rez_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if mevcut_fatura.is_none() {
+            let hazir = HazirFatura::varsayilanlarla_doldur(
+                fatura_req.fatura_basligi.as_deref(),
+                fatura_req.vergi_no.as_deref(),
+                fatura_req.fatura_adresi.as_deref(),
+                fatura_req.odeme_yontemi.as_deref(),
+                &musteri_ad_soyad,
+                &musteri_tc,
+            )?;
+
+            sqlx::query(
+                r#"
+                INSERT INTO fatura(
+                    rezervasyon_id,
+                    fatura_basligi,
+                    vergi_no,
+                    fatura_adresi,
+                    toplam_tutar,
+                    odeme_yontemi
+                )
+                VALUES(?, ?, ?, ?, ?, ?)
+                "#,
+            )
+            .bind(rez_id)
+            .bind(&hazir.fatura_basligi)
+            .bind(&hazir.vergi_no)
+            .bind(&hazir.fatura_adresi)
+            .bind(toplam_ucret.unwrap_or(Decimal::ZERO))
+            .bind(hazir.odeme_yontemi.as_str())
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query("UPDATE rezervasyon SET durum = ?, odendi_mi = TRUE WHERE rezervasyon_id = ?")
+            .bind(RezervasyonDurum::Tamamlandi.as_str())
             .bind(rez_id)
             .execute(&mut *tx)
             .await?;
 
-        sqlx::query("UPDATE odalar SET oda_durum = 'Temizlenecek' WHERE oda_id = ?")
+        sqlx::query("UPDATE odalar SET oda_durum = ? WHERE oda_id = ?")
+            .bind(OdaDurum::Temizlenecek.as_str())
             .bind(oda_id)
             .execute(&mut *tx)
             .await?;
 
         tx.commit().await?;
-        Ok(true)
+        Ok(())
     }
 
     pub async fn rezervasyon_iptal_id_ile(
         pool: &MySqlPool,
         rez_id: i32,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<(), AppError> {
         let mut tx = pool.begin().await?;
 
-        let oda_id: Option<i32> = sqlx::query_scalar(
-            "SELECT oda_id FROM rezervasyon WHERE rezervasyon_id = ? AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı') LIMIT 1",
+        let kayit = sqlx::query_as::<_, (i32, String)>(
+            r#"
+            SELECT oda_id, COALESCE(durum, 'Onaylandi')
+            FROM rezervasyon
+            WHERE rezervasyon_id = ?
+            FOR UPDATE
+            "#,
         )
         .bind(rez_id)
         .fetch_optional(&mut *tx)
         .await?;
 
-        let Some(oda_id) = oda_id else {
-            return Ok(false);
+        let Some((oda_id, durum_str)) = kayit else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
         };
 
-        sqlx::query("UPDATE rezervasyon SET durum = 'İptal' WHERE rezervasyon_id = ?")
+        let durum = RezervasyonDurum::parse(&durum_str)?;
+        if !durum.iptal_edilebilir_mi() {
+            return Err(AppError::BadRequest(
+                "İptal işlemi yapılamadı (rezervasyon zaten tamamlandı veya iptal edildi)."
+                    .to_string(),
+            ));
+        }
+
+        sqlx::query("SELECT oda_id FROM odalar WHERE oda_id = ? FOR UPDATE")
+            .bind(oda_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+        sqlx::query("UPDATE rezervasyon SET durum = ? WHERE rezervasyon_id = ?")
+            .bind(RezervasyonDurum::Iptal.as_str())
             .bind(rez_id)
             .execute(&mut *tx)
             .await?;
@@ -537,7 +814,7 @@ impl Db {
         sqlx::query(
             r#"
             UPDATE odalar
-            SET oda_durum = 'Müsait'
+            SET oda_durum = ?
             WHERE oda_id = ?
               AND oda_durum = 'Dolu'
               AND NOT EXISTS (
@@ -546,13 +823,246 @@ impl Db {
               )
             "#,
         )
+        .bind(OdaDurum::Musait.as_str())
         .bind(oda_id)
         .bind(oda_id)
         .execute(&mut *tx)
         .await?;
 
         tx.commit().await?;
-        Ok(true)
+        Ok(())
+    }
+
+    pub async fn rezervasyon_misafirlerini_getir(
+        pool: &MySqlPool,
+        rez_id: i32,
+    ) -> Result<RezervasyonMisafirOzeti, AppError> {
+        let rez_oda = sqlx::query_as::<_, (String, i32)>(
+            r#"
+            SELECT o.oda_no, o.oda_kapasite
+            FROM rezervasyon r
+            JOIN odalar o ON r.oda_id = o.oda_id
+            WHERE r.rezervasyon_id = ?
+            "#,
+        )
+        .bind(rez_id)
+        .fetch_optional(pool)
+        .await?;
+
+        let Some((oda_no, oda_kapasite)) = rez_oda else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
+        };
+
+        let misafirler = sqlx::query_as::<_, Musteri>(
+            r#"
+            SELECT m.musteri_id, m.ad, m.soyad, m.tc_kimlik, m.telefon, m.dogum_tarihi, m.e_mail
+            FROM rezervasyon_misafir rm
+            JOIN musteri m ON rm.musteri_id = m.musteri_id
+            WHERE rm.rezervasyon_id = ?
+            ORDER BY m.musteri_id ASC
+            "#,
+        )
+        .bind(rez_id)
+        .fetch_all(pool)
+        .await?;
+
+        let mevcut_kisi_sayisi = 1 + misafirler.len();
+
+        Ok(RezervasyonMisafirOzeti {
+            rezervasyon_id: rez_id,
+            oda_no,
+            oda_kapasite,
+            mevcut_kisi_sayisi,
+            misafirler,
+        })
+    }
+
+    pub async fn rezervasyon_misafir_ekle_guvenli(
+        pool: &MySqlPool,
+        rez_id: i32,
+        musteri_id: i32,
+    ) -> Result<(), AppError> {
+        let mut tx = pool.begin().await?;
+
+        let rez = sqlx::query_as::<_, (i32, i32, String, i32)>(
+            r#"
+            SELECT r.musteri_id, r.oda_id, COALESCE(r.durum, 'Onaylandi'), o.oda_kapasite
+            FROM rezervasyon r
+            JOIN odalar o ON r.oda_id = o.oda_id
+            WHERE r.rezervasyon_id = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(rez_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((sahip_id, _oda_id, durum_str, oda_kapasite)) = rez else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
+        };
+
+        let durum = RezervasyonDurum::parse(&durum_str)?;
+        if !durum.misafir_eklenebilir_mi() {
+            return Err(AppError::BadRequest(
+                "Yalnızca onaylı veya aktif rezervasyonlara ek misafir eklenebilir.".to_string(),
+            ));
+        }
+
+        if musteri_id == sahip_id {
+            return Err(AppError::BadRequest(
+                "Rezervasyon sahibi kendi rezervasyonuna ek misafir olarak eklenemez.".to_string(),
+            ));
+        }
+
+        let misafir_var: Option<i32> =
+            sqlx::query_scalar("SELECT musteri_id FROM musteri WHERE musteri_id = ?")
+                .bind(musteri_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        if misafir_var.is_none() {
+            return Err(AppError::NotFound(
+                "Eklenecek müşteri bulunamadı.".to_string(),
+            ));
+        }
+
+        let zaten_ekli: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM rezervasyon_misafir
+            WHERE rezervasyon_id = ? AND musteri_id = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(rez_id)
+        .bind(musteri_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if zaten_ekli > 0 {
+            return Err(AppError::Conflict(
+                "Bu kişi zaten bu rezervasyona ekli.".to_string(),
+            ));
+        }
+
+        let mevcut_misafir: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM rezervasyon_misafir WHERE rezervasyon_id = ? FOR UPDATE",
+        )
+        .bind(rez_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if !kapasite_yeterli_mi(oda_kapasite, mevcut_misafir as usize, 1) {
+            return Err(AppError::Conflict(
+                "Oda kapasitesi dolu, yeni misafir eklenemez.".to_string(),
+            ));
+        }
+
+        sqlx::query("INSERT INTO rezervasyon_misafir(rezervasyon_id, musteri_id) VALUES(?, ?)")
+            .bind(rez_id)
+            .bind(musteri_id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn fatura_kes_guvenli(
+        pool: &MySqlPool,
+        req: &FaturaKesRequest,
+    ) -> Result<i32, AppError> {
+        let mut tx = pool.begin().await?;
+
+        let kayit = sqlx::query_as::<_, (String, Option<Decimal>, String, String)>(
+            r#"
+            SELECT
+                COALESCE(r.durum, 'Onaylandi'),
+                r.toplam_ucret,
+                CONCAT(m.ad, ' ', m.soyad),
+                m.tc_kimlik
+            FROM rezervasyon r
+            JOIN musteri m ON r.musteri_id = m.musteri_id
+            WHERE r.rezervasyon_id = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(req.rezervasyon_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((durum_str, rez_toplam_ucret, musteri_ad_soyad, musteri_tc)) = kayit else {
+            return Err(AppError::NotFound("Rezervasyon bulunamadı.".to_string()));
+        };
+
+        if RezervasyonDurum::parse(&durum_str)? == RezervasyonDurum::Iptal {
+            return Err(AppError::BadRequest(
+                "İptal edilmiş rezervasyon için fatura kesilemez.".to_string(),
+            ));
+        }
+
+        let mevcut_fatura: Option<i32> = sqlx::query_scalar(
+            "SELECT fatura_id FROM fatura WHERE rezervasyon_id = ? FOR UPDATE",
+        )
+        .bind(req.rezervasyon_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if mevcut_fatura.is_some() {
+            return Err(AppError::Conflict(
+                "Bu rezervasyon için zaten bir fatura kesilmiş.".to_string(),
+            ));
+        }
+
+        let hazir = HazirFatura::varsayilanlarla_doldur(
+            req.fatura_basligi.as_deref(),
+            req.vergi_no.as_deref(),
+            req.fatura_adresi.as_deref(),
+            req.odeme_yontemi.as_deref(),
+            &musteri_ad_soyad,
+            &musteri_tc,
+        )?;
+
+        let toplam_tutar = req
+            .toplam_tutar
+            .or(rez_toplam_ucret)
+            .unwrap_or(Decimal::ZERO);
+
+        if toplam_tutar <= Decimal::ZERO {
+            return Err(AppError::BadRequest(
+                "Fatura tutarı 0'dan büyük olmalıdır.".to_string(),
+            ));
+        }
+
+        let res = sqlx::query(
+            r#"
+            INSERT INTO fatura(
+                rezervasyon_id,
+                fatura_basligi,
+                vergi_no,
+                fatura_adresi,
+                toplam_tutar,
+                odeme_yontemi
+            )
+            VALUES(?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(req.rezervasyon_id)
+        .bind(&hazir.fatura_basligi)
+        .bind(&hazir.vergi_no)
+        .bind(&hazir.fatura_adresi)
+        .bind(toplam_tutar)
+        .bind(hazir.odeme_yontemi.as_str())
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query("UPDATE rezervasyon SET odendi_mi = TRUE WHERE rezervasyon_id = ?")
+            .bind(req.rezervasyon_id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(res.last_insert_id() as i32)
     }
 
     pub async fn borc_ode_id_ile(pool: &MySqlPool, rez_id: i32) -> Result<bool, sqlx::Error> {
@@ -594,28 +1104,63 @@ impl Db {
         }
     }
 
-    pub async fn tum_faturalari_getir(pool: &MySqlPool) -> Result<Vec<FaturaDetay>, sqlx::Error> {
-        let sql = r#"
-            SELECT
-                f.fatura_id,
-                f.rezervasyon_id,
-                f.fatura_basligi,
-                f.vergi_no,
-                f.fatura_adresi,
-                f.odeme_yontemi,
-                f.toplam_tutar,
-                f.fatura_tarihi,
-                CONCAT(m.ad, ' ', m.soyad) AS musteri_ad_soyad,
-                m.telefon AS musteri_telefon,
-                o.oda_no
-            FROM fatura f
-            JOIN rezervasyon r ON f.rezervasyon_id = r.rezervasyon_id
-            JOIN musteri m ON r.musteri_id = m.musteri_id
-            JOIN odalar o ON r.oda_id = o.oda_id
-            ORDER BY f.fatura_id DESC
-        "#;
+    pub async fn tum_faturalari_getir(
+        pool: &MySqlPool,
+        telefon: Option<&str>,
+    ) -> Result<Vec<FaturaDetay>, sqlx::Error> {
+        match telefon.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tel) => {
+                let pattern = format!("%{}%", tel);
+                let sql = r#"
+                    SELECT
+                        f.fatura_id,
+                        f.rezervasyon_id,
+                        f.fatura_basligi,
+                        f.vergi_no,
+                        f.fatura_adresi,
+                        f.odeme_yontemi,
+                        f.toplam_tutar,
+                        f.fatura_tarihi,
+                        CONCAT(m.ad, ' ', m.soyad) AS musteri_ad_soyad,
+                        m.telefon AS musteri_telefon,
+                        o.oda_no
+                    FROM fatura f
+                    JOIN rezervasyon r ON f.rezervasyon_id = r.rezervasyon_id
+                    JOIN musteri m ON r.musteri_id = m.musteri_id
+                    JOIN odalar o ON r.oda_id = o.oda_id
+                    WHERE m.telefon LIKE ?
+                    ORDER BY f.fatura_id DESC
+                "#;
 
-        sqlx::query_as::<_, FaturaDetay>(sql).fetch_all(pool).await
+                sqlx::query_as::<_, FaturaDetay>(sql)
+                    .bind(&pattern)
+                    .fetch_all(pool)
+                    .await
+            }
+            None => {
+                let sql = r#"
+                    SELECT
+                        f.fatura_id,
+                        f.rezervasyon_id,
+                        f.fatura_basligi,
+                        f.vergi_no,
+                        f.fatura_adresi,
+                        f.odeme_yontemi,
+                        f.toplam_tutar,
+                        f.fatura_tarihi,
+                        CONCAT(m.ad, ' ', m.soyad) AS musteri_ad_soyad,
+                        m.telefon AS musteri_telefon,
+                        o.oda_no
+                    FROM fatura f
+                    JOIN rezervasyon r ON f.rezervasyon_id = r.rezervasyon_id
+                    JOIN musteri m ON r.musteri_id = m.musteri_id
+                    JOIN odalar o ON r.oda_id = o.oda_id
+                    ORDER BY f.fatura_id DESC
+                "#;
+
+                sqlx::query_as::<_, FaturaDetay>(sql).fetch_all(pool).await
+            }
+        }
     }
 
     pub async fn tum_odemeleri_getir(

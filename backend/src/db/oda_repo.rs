@@ -1,5 +1,6 @@
 use crate::db::Db;
-use crate::models::{OdaBilgisi, Odalar};
+use crate::error::AppError;
+use crate::models::{OdaBilgisi, OdaDurum, Odalar};
 use chrono::NaiveDate;
 use sqlx::mysql::MySqlPool;
 
@@ -34,7 +35,7 @@ impl Db {
                     FROM rezervasyon
                     WHERE oda_id = ?
                       AND rezervasyon_id != ?
-                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı', 'Tamamlandi')
                       AND giris_tarihi < ?
                       AND cikis_tarihi > ?
                     "#,
@@ -52,7 +53,7 @@ impl Db {
                     SELECT COUNT(*)
                     FROM rezervasyon
                     WHERE oda_id = ?
-                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                      AND durum NOT IN ('İptal', 'Iptal', 'Tamamlandı', 'Tamamlandi')
                       AND giris_tarihi < ?
                       AND cikis_tarihi > ?
                     "#,
@@ -120,19 +121,43 @@ impl Db {
         Ok(())        
     }
 
-    pub async fn temizlik_tamamlandi(pool:&MySqlPool, oda_no:&str) -> Result<bool, sqlx::Error> {
-        let sql = r#"
-            UPDATE odalar
-            SET oda_durum = 'Müsait'
-            WHERE oda_no = ?
-        "#;
+    pub async fn temizlik_tamamlandi(pool: &MySqlPool, oda_no: &str) -> Result<(), AppError> {
+        let mut tx = pool.begin().await?;
 
-        let kayit = sqlx::query(sql)
-            .bind(oda_no)
-            .execute(pool)
+        let oda = sqlx::query_as::<_, (i32, String)>(
+            r#"
+            SELECT oda_id, COALESCE(oda_durum, 'Müsait')
+            FROM odalar
+            WHERE oda_no = ?
+            FOR UPDATE
+            "#,
+        )
+        .bind(oda_no)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((oda_id, mevcut_durum)) = oda else {
+            return Err(AppError::NotFound(format!(
+                "{} numaralı bir oda sistemde bulunamadı.",
+                oda_no
+            )));
+        };
+
+        let durum = OdaDurum::parse(&mevcut_durum)?;
+        if !durum.temizlenebilir_mi() {
+            return Err(AppError::BadRequest(
+                "Bu oda temizlik bekleyen odalar arasında değil.".to_string(),
+            ));
+        }
+
+        sqlx::query("UPDATE odalar SET oda_durum = ? WHERE oda_id = ?")
+            .bind(OdaDurum::Musait.as_str())
+            .bind(oda_id)
+            .execute(&mut *tx)
             .await?;
 
-        Ok(kayit.rows_affected() > 0)
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn oda_durum_duzenle_id_ile(
@@ -170,12 +195,12 @@ impl Db {
         let sql = r#"
             SELECT o.oda_id, o.oda_no, o.oda_kapasite, COALESCE(o.oda_durum, 'Müsait') AS oda_durum
             FROM odalar o
-            WHERE COALESCE(o.oda_durum, 'Müsait') != 'Bakımda'
+            WHERE COALESCE(o.oda_durum, 'Müsait') NOT IN ('Bakımda', 'Bakimda')
               AND NOT EXISTS (
                   SELECT 1
                   FROM rezervasyon r
                   WHERE r.oda_id = o.oda_id
-                    AND r.durum NOT IN ('İptal', 'Iptal', 'Tamamlandı')
+                    AND r.durum NOT IN ('İptal', 'Iptal', 'Tamamlandı', 'Tamamlandi')
                     AND r.giris_tarihi < ?
                     AND r.cikis_tarihi > ?
               )

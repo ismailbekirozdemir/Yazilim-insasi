@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/rezervasyonlar/{id}/misafir",
-            post(rezervasyon_handler::misafir_ekle),
+            get(rezervasyon_handler::misafirleri_listele)
+                .post(rezervasyon_handler::misafir_ekle),
         )
 }

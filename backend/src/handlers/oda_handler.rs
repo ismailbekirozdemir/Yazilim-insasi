@@ -58,10 +58,7 @@ pub async fn temizlik_tamamla(
     State(state): State<AppState>,
     Path(oda_no): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let tamam = Db::temizlik_tamamlandi(&state.pool, &oda_no).await?;
-    if !tamam {
-        return Err(AppError::NotFound("Oda bulunamadı.".to_string()));
-    }
+    Db::temizlik_tamamlandi(&state.pool, &oda_no).await?;
 
     Ok(Json(json!({ "mesaj": "Oda temizliği tamamlandı, müsait duruma alındı." })))
 }
