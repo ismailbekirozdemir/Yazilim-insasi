@@ -9,6 +9,17 @@ mod state;
 use crate::db::Db;
 use crate::state::AppState;
 use std::env;
+use std::time::Duration;
+
+const GECIKMIS_CIKIS_ARALIGI_SN: u64 = 3600;
+
+async fn shutdown_signal() {
+    if let Err(err) = tokio::signal::ctrl_c().await {
+        eprintln!("Kapatma sinyali dinlenemedi: {}", err);
+        return;
+    }
+    println!("Kapatma sinyali alındı, devam eden istekler tamamlanıyor...");
+}
 
 #[tokio::main]
 async fn main() {
@@ -24,6 +35,27 @@ async fn main() {
         }
     };
 
+    match Db::gecikmis_cikislari_kapat(&db.pool).await {
+        Ok(sayi) => println!("Açılış kontrolü: {} gecikmiş çıkış kapatıldı.", sayi),
+        Err(err) => eprintln!("Açılış gecikmiş çıkış kontrolü başarısız: {}", err),
+    }
+
+    let zamanlayici_pool = db.pool.clone();
+    let zamanlayici = tokio::spawn(async move {
+        let mut aralik = tokio::time::interval(Duration::from_secs(GECIKMIS_CIKIS_ARALIGI_SN));
+        aralik.tick().await;
+        loop {
+            aralik.tick().await;
+            match Db::gecikmis_cikislari_kapat(&zamanlayici_pool).await {
+                Ok(sayi) if sayi > 0 => {
+                    println!("Zamanlayıcı: {} gecikmiş çıkış kapatıldı.", sayi);
+                }
+                Ok(_) => {}
+                Err(err) => eprintln!("Zamanlayıcı gecikmiş çıkış hatası: {}", err),
+            }
+        }
+    });
+
     let state = AppState::new(db.pool);
     let app = routes::build_router(state);
 
@@ -37,7 +69,13 @@ async fn main() {
     };
 
     println!("Otel Yönetim Paneli çalışıyor: http://{}", addr);
-    if let Err(err) = axum::serve(listener, app).await {
+    let sunucu_sonucu = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+
+    zamanlayici.abort();
+
+    if let Err(err) = sunucu_sonucu {
         eprintln!("Sunucu hatası: {}", err);
         std::process::exit(1);
     }
