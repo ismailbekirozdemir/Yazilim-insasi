@@ -27,39 +27,8 @@ pub async fn ekle(
     State(state): State<AppState>,
     Json(req): Json<MusteriEkleRequest>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let ad = req.ad.trim();
-    let soyad = req.soyad.trim();
-    let tc = req.tc_kimlik.trim();
-    let telefon = req.telefon.trim();
-
-    if ad.is_empty() || soyad.is_empty() || telefon.is_empty() {
-        return Err(AppError::BadRequest(
-            "Ad, soyad ve telefon alanları zorunludur.".to_string(),
-        ));
-    }
-
-    if tc.len() != 11 || !tc.chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::BadRequest(
-            "TC Kimlik numarası 11 haneli rakamlardan oluşmalıdır.".to_string(),
-        ));
-    }
-
-    let email = req
-        .e_mail
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-
-    let musteri = Musteri::new(
-        0,
-        ad.to_string(),
-        soyad.to_string(),
-        tc.to_string(),
-        telefon.to_string(),
-        req.dogum_tarihi,
-        email,
-    );
+    let bugun = chrono::Local::now().date_naive();
+    let musteri = req.dogrula(bugun)?;
 
     let id = Db::musteri_ekle_ve_id_getir(&state.pool, &musteri).await?;
 
