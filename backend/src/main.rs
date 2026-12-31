@@ -11,8 +11,10 @@ use crate::state::AppState;
 use std::env;
 use std::time::Duration;
 
+// Gecikmiş çıkışların otomatik kapatılması için kontrol aralığı (saniye cinsinden, 1 saat).
 const GECIKMIS_CIKIS_ARALIGI_SN: u64 = 3600;
 
+// Ctrl+C sinyali geldiğinde devam eden isteklerin güvenli şekilde tamamlanmasını sağlar.
 async fn shutdown_signal() {
     if let Err(err) = tokio::signal::ctrl_c().await {
         eprintln!("Kapatma sinyali dinlenemedi: {}", err);
