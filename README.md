@@ -1,3 +1,6 @@
+# Erin Çakmakçı | İsmail Bekir Özdemir | Mehmet Şerif Şanlı
+> Grup 3
+
 # Yazılım İnşası — Otel Yönetim Sistemi (Rust & Web)
 
 ![Rust](https://img.shields.io/badge/Rust-2024_Edition-000000?style=for-the-badge&logo=rust&logoColor=white)
